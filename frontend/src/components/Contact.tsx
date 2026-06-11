@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/use-toast";
 import { postJson, ApiError } from "@/lib/api";
+import { COMPANY } from "@/lib/company";
 import { useForm } from "react-hook-form";
 
 const formSchema = z.object({
@@ -264,11 +265,39 @@ const Contact = () => {
                   Support
                 </p>
                 <a
-                  href="mailto:support@advolcano.io"
+                  href={`mailto:${COMPANY.email}`}
                   className="text-lg font-medium hover:underline"
                 >
-                  support@advolcano.io
+                  {COMPANY.email}
                 </a>
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-primary/80 mb-1">
+                  Phone
+                </p>
+                <a
+                  href={`tel:${COMPANY.phone.replace(/\s/g, "")}`}
+                  className="text-lg font-medium hover:underline"
+                >
+                  {COMPANY.phone}
+                </a>
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-primary/80 mb-1">
+                  Office
+                </p>
+                <address className="text-muted-foreground not-italic leading-relaxed">
+                  <span className="block font-medium text-foreground">
+                    {COMPANY.legalName}
+                  </span>
+                  {COMPANY.addressLines.map((line) => (
+                    <span key={line} className="block">
+                      {line}
+                    </span>
+                  ))}
+                </address>
               </div>
             </div>
 
