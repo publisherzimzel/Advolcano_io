@@ -61,10 +61,12 @@ const DemoRequest = () => {
       });
       form.reset();
     } catch (error) {
-      const description =
-        error instanceof ApiError
-          ? error.message
-          : "We couldn’t schedule your demo. Please try again.";
+      let description = "We couldn’t schedule your demo. Please try again.";
+      if (error instanceof ApiError) {
+        description = error.message;
+      } else if (error instanceof TypeError && error.message.includes("fetch")) {
+        description = "Network error. Check your connection and that the site can reach the server.";
+      }
       toast({
         title: "Unable to schedule",
         description,

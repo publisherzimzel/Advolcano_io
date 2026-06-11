@@ -1,3 +1,5 @@
+// frontend/src/lib/api.ts
+
 export class ApiError<T = unknown> extends Error {
   status?: number;
   payload?: T;
@@ -10,21 +12,57 @@ export class ApiError<T = unknown> extends Error {
   }
 }
 
-const normalizeBaseUrl = () => {
-  const raw = import.meta.env.VITE_API_BASE_URL;
-  if (!raw) return "/api";
-  return raw.endsWith("/") ? raw.slice(0, -1) : raw;
-};
+/**
+ * Normalize API base URL.
+ * - When opened via IP/LAN (e.g. 192.168.1.11:8080), always use same-origin "/api" so the request hits this host (Vite proxy or Nginx).
+ * - On localhost with no env set, points to http://localhost:8000/api so the dev frontend can reach the backend.
+ * - Otherwise uses VITE_API_BASE_URL or "/api" (same-origin for production).
+ */
+function getApiBaseUrl(): string {
+  const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+  const isLocalhost = hostname === "localhost" || hostname === "127.0.0.1";
 
-const API_BASE_URL = normalizeBaseUrl();
+  const raw = import.meta.env.VITE_API_BASE_URL as string | undefined;
+  const base = !raw ? "/api" : (raw.endsWith("/") ? raw.slice(0, -1) : raw);
 
+  // In dev, always use same-origin /api so Vite's proxy handles the request (avoids CORS
+  // when the page is opened as 127.0.0.1 vs localhost, or on a LAN IP).
+  if (import.meta.env.DEV && typeof window !== "undefined") {
+    return "/api";
+  }
+  // Production: same-origin when not on localhost (Nginx proxies /api to the backend).
+  if (typeof window !== "undefined" && !isLocalhost) {
+    return "/api";
+  }
+  return base;
+}
+
+/**
+ * Build a full API URL from a relative endpoint
+ * Example:
+ *   buildUrl("/request-demo/") -> http://localhost:8000/api/request-demo/ (on localhost) or /api/request-demo/ (production)
+ */
 const buildUrl = (endpoint: string) => {
-  const normalizedEndpoint = endpoint.startsWith("/")
-    ? endpoint
-    : `/${endpoint}`;
-  return `${API_BASE_URL}${normalizedEndpoint}`;
+  const apiBase = getApiBaseUrl();
+  const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  return `${apiBase}${normalizedEndpoint}`;
 };
 
+function getErrorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === "object") {
+    if ("message" in body && typeof (body as { message: string }).message === "string") {
+      return (body as { message: string }).message;
+    }
+    if ("error" in body && typeof (body as { error: string }).error === "string") {
+      return (body as { error: string }).error;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * POST JSON helper
+ */
 export async function postJson<TResponse, TPayload>(
   endpoint: string,
   payload: TPayload,
@@ -46,13 +84,37 @@ export async function postJson<TResponse, TPayload>(
   const body = isJson ? await response.json() : null;
 
   if (!response.ok) {
-    const message =
-      (body && typeof body === "object" && "message" in body
-        ? (body as { message: string }).message
-        : response.statusText) || "Request failed";
+    const message = getErrorMessage(body, response.statusText || "Request failed");
     throw new ApiError(message, response.status, body ?? undefined);
   }
 
   return (body ?? {}) as TResponse;
 }
 
+/**
+ * GET JSON helper
+ */
+export async function getJson<TResponse>(
+  endpoint: string,
+  init?: RequestInit
+): Promise<TResponse> {
+  const response = await fetch(buildUrl(endpoint), {
+    method: "GET",
+    headers: {
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  const isJson =
+    response.headers.get("content-type")?.includes("application/json");
+
+  const body = isJson ? await response.json() : null;
+
+  if (!response.ok) {
+    const message = getErrorMessage(body, response.statusText || "Request failed");
+    throw new ApiError(message, response.status, body ?? undefined);
+  }
+
+  return (body ?? {}) as TResponse;
+}

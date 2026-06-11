@@ -55,7 +55,7 @@ const Hero = () => {
               className="border-primary/50 hover:bg-primary/10 hover:border-primary transition-all"
               asChild
             >
-              <a href="https://advolcano.io/demo">Request Demo</a>
+              <a href="#demo">Request Demo</a>
             </Button>
           </div>
         </div>

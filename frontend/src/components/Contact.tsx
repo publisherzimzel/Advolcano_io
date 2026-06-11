@@ -45,17 +45,19 @@ const Contact = () => {
   const onSubmit = async (values: ContactFormValues) => {
     try {
       setIsSubmitting(true);
-      await postJson<{ message: string }>("/contact/", values);
+      await postJson<{ message: string }, ContactFormValues>("/contact/", values);
       toast({
         title: "Message received",
         description: "Our team will get back to you within 24 hours.",
       });
       form.reset(defaultValues);
     } catch (error) {
-      const description =
-        error instanceof ApiError
-          ? error.message
-          : "Something went wrong. Please try again.";
+      let description = "Something went wrong. Please try again.";
+      if (error instanceof ApiError) {
+        description = error.message;
+      } else if (error instanceof TypeError && error.message.includes("fetch")) {
+        description = "Network error. Check your connection and that the site can reach the server.";
+      }
       toast({
         title: "Unable to submit",
         description,

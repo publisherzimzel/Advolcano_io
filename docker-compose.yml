@@ -8,6 +8,7 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+      - backend/.env
     environment:
       DJANGO_SETTINGS_MODULE: payments.settings
     ports:

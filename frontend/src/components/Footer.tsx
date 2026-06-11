@@ -64,6 +64,16 @@ const Footer = () => {
         </div>
 
         <div className="border-t border-border pt-8">
+          <div className="mb-6 text-center">
+            <p className="text-muted-foreground text-sm font-medium mb-1">
+              A product of Zimzel LLC
+            </p>
+            <address className="text-muted-foreground text-sm not-italic">
+              ZIMZEL LLC,<br />
+              1111b South Governors Ave,<br />
+              STE 48206l, Dover, DE 19904 US
+            </address>
+          </div>
           <div className="flex flex-col md:flex-row justify-between items-center gap-4">
             <p className="text-muted-foreground text-sm">
               © {currentYear} AdVolcano.io. All rights reserved.

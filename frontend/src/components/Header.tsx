@@ -104,6 +104,24 @@ const Header = () => {
             >
               Contact
             </button>
+
+            <div className="flex items-center gap-3 pl-4 border-l border-border/40">
+              <a
+                href="https://ui.advolcano.io/login"
+                className="text-sm font-semibold text-foreground/90 hover:text-primary transition-all duration-300 hover:scale-105"
+                style={{
+                  textShadow: '0 0 8px rgba(139, 92, 246, 0.35), 0 2px 4px rgba(0, 0, 0, 0.25)'
+                }}
+              >
+                Login
+              </a>
+              <a
+                href="https://ui.advolcano.io/registration"
+                className="text-sm font-semibold px-4 py-2 rounded-lg gradient-volcanic text-primary-foreground hover:opacity-90 transition-all duration-300"
+              >
+                Sign Up
+              </a>
+            </div>
           </nav>
         </div>
       </div>

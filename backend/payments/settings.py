@@ -8,7 +8,9 @@ import os
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Load env from backend/.env (preferred) and also project-root/.env (fallback)
 load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR.parent / ".env")
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -72,7 +74,7 @@ if not CORS_ALLOW_ALL_ORIGINS:
         origin.strip()
         for origin in os.getenv(
             "DJANGO_CORS_ALLOWED_ORIGINS",
-            "http://localhost:5173,http://127.0.0.1:5173",
+            "http://localhost:5173,http://127.0.0.1:5173,https://advolcano.io,https://www.advolcano.io",
         ).split(",")
         if origin.strip()
     ]
@@ -138,11 +140,29 @@ MEDIA_ROOT = BASE_DIR / "media"
 # -----------------------------------------------------------------------------
 # Third party integrations
 # -----------------------------------------------------------------------------
-SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "")
+# SendGrid: use a single API key (name must be exactly SENDGRID_API_KEY).
+# The "from" address must be verified in SendGrid (Single Sender or Domain Auth).
+SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "").strip()
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
 FIXER_API_KEY = os.getenv("FIXER_API_KEY", "")
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "sales@advolcano.io")
+DEMO_NOTIFICATION_EMAILS = [
+    email.strip()
+    for email in os.getenv(
+        "DEMO_NOTIFICATION_EMAILS",
+        "support@advolcano.io,santhosh@advolcano.io,harsha@zimzel.net",
+    ).split(",")
+    if email.strip()
+]
+CONTACT_NOTIFICATION_EMAILS = [
+    email.strip()
+    for email in os.getenv(
+        "CONTACT_NOTIFICATION_EMAILS",
+        "support@advolcano.io,harsha@zimzel.net,santhosh@advolcano.io",
+    ).split(",")
+    if email.strip()
+]
 FROM_EMAIL = os.getenv("FROM_EMAIL", "noreply@advolcano.io")
 VERIFIED_SENDER_EMAIL = os.getenv("VERIFIED_SENDER_EMAIL", FROM_EMAIL)
 MAX_EMAIL_WORKERS = int(os.getenv("MAX_EMAIL_WORKERS", "3"))
@@ -190,3 +210,14 @@ CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", not DEBUG)
 # Misc
 # -----------------------------------------------------------------------------
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Startup: log whether SendGrid is configured (helps debug contact/demo email)
+import logging
+_log = logging.getLogger(__name__)
+if SENDGRID_API_KEY:
+    _log.info("SendGrid: API key is set — contact/demo emails will be sent.")
+else:
+    _log.warning(
+        "SendGrid: SENDGRID_API_KEY is missing or empty. "
+        "Set it in backend/.env for contact and demo emails to work."
+    )

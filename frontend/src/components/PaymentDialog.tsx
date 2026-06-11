@@ -33,9 +33,10 @@ interface PaymentDialogProps {
 const MIN_USD_AMOUNT = 100;
 const PLATFORM_FEE_PERCENT = 0.03;
 const GST_PERCENT = 0.18;
-const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ||
-  "/api";
+const DEFAULT_API_BASE = "/api";
+const ENV_API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)
+  ?.replace(/\/$/, "");
+const API_BASE = ENV_API_BASE || DEFAULT_API_BASE;
 
 declare global {
   interface Window {
@@ -83,13 +84,41 @@ const PaymentDialog = ({ open, onOpenChange }: PaymentDialogProps) => {
   const fetchConversionRate = async () => {
     try {
       setLoadingRate(true);
-      const response = await fetch(`${API_BASE}/usd-to-inr/`);
-      if (!response.ok) {
+      // Try backend first (preferred), then same-origin /api if env is misconfigured,
+      // then fall back to fetching the rate directly in-browser.
+      const apiBasesToTry = [
+        API_BASE,
+        ...(API_BASE !== DEFAULT_API_BASE ? [DEFAULT_API_BASE] : []),
+      ];
+
+      for (const base of apiBasesToTry) {
+        try {
+          const response = await fetch(`${base}/usd-to-inr/`);
+          if (!response.ok) continue;
+          const data = await response.json();
+          const nextRate = Number(data.rate);
+          if (!Number.isFinite(nextRate)) continue;
+          setRate(nextRate);
+          setRateUpdatedAt(data.timestamp ?? new Date().toISOString());
+          return;
+        } catch {
+          // try next base
+        }
+      }
+
+      const directResponse = await fetch(
+        "https://api.exchangerate-api.com/v4/latest/USD"
+      );
+      if (!directResponse.ok) {
         throw new Error("Unable to fetch conversion rate");
       }
-      const data = await response.json();
-      setRate(data.rate);
-      setRateUpdatedAt(data.timestamp ?? new Date().toISOString());
+      const directData = await directResponse.json();
+      const directRate = Number(directData?.rates?.INR);
+      if (!Number.isFinite(directRate)) {
+        throw new Error("Invalid conversion rate response");
+      }
+      setRate(directRate);
+      setRateUpdatedAt(directData?.date ?? new Date().toISOString());
     } catch (error) {
       toast({
         title: "Exchange rate unavailable",

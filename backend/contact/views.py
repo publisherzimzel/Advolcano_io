@@ -15,14 +15,31 @@ from sendgrid.helpers.mail import Mail
 from django.conf import settings
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
 
 # Set up logging
 logger = logging.getLogger(__name__)
 
-# Email Configuration - Use environment variables in production
-SENDGRID_API_KEY = getattr(settings, 'SENDGRID_API_KEY', None)
-ADMIN_EMAIL = getattr(settings, 'ADMIN_EMAIL', 'admin@advolcano.io')
-VERIFIED_SENDER_EMAIL = getattr(settings, 'VERIFIED_SENDER_EMAIL', 'noreply@advolcano.io')
+def _get_sendgrid_api_key():
+    return getattr(settings, "SENDGRID_API_KEY", None)
+
+
+def _get_admin_email():
+    return getattr(settings, "ADMIN_EMAIL", "admin@advolcano.io")
+
+
+def _get_contact_notification_emails() -> list[str]:
+    emails = getattr(settings, "CONTACT_NOTIFICATION_EMAILS", None) or []
+    if emails:
+        return list(emails)
+    return [_get_admin_email()]
+
+
+def _get_verified_sender_email():
+    return getattr(settings, "VERIFIED_SENDER_EMAIL", getattr(settings, "FROM_EMAIL", "noreply@advolcano.io"))
+
+
 MAX_EMAIL_WORKERS = getattr(settings, 'MAX_EMAIL_WORKERS', 3)
 
 # Global thread pool for async email sending
@@ -31,14 +48,15 @@ email_executor = ThreadPoolExecutor(max_workers=MAX_EMAIL_WORKERS, thread_name_p
 def send_contact_email_async(email_data):
     """Send contact form email in background thread"""
     try:
-        if not SENDGRID_API_KEY:
+        sendgrid_api_key = _get_sendgrid_api_key()
+        if not sendgrid_api_key:
             logger.error("SendGrid API key is not configured")
             return False
         
         # Create email with professional template
         mail = Mail(
-            from_email=VERIFIED_SENDER_EMAIL,
-            to_emails=ADMIN_EMAIL,
+            from_email=_get_verified_sender_email(),
+            to_emails=_get_contact_notification_emails(),
             subject=f"Contact Enquiry from {email_data['full_name']}",
             html_content=email_data['html_content']
         )
@@ -46,7 +64,7 @@ def send_contact_email_async(email_data):
         # Add reply-to header
         mail.reply_to = email_data['reply_to_email']
         
-        sg = SendGridAPIClient(SENDGRID_API_KEY)
+        sg = SendGridAPIClient(sendgrid_api_key)
         response = sg.send(mail)
         
         logger.info(f"Contact email sent successfully. Status: {response.status_code}")
@@ -64,6 +82,34 @@ def send_contact_email_async(email_data):
             logger.error(f"SendGrid Response: {e.response.body}")
         
         return False
+
+
+def _send_contact_confirmation_sync(to_email: str, full_name: str) -> None:
+    """Send a short confirmation to the user who submitted the contact form."""
+    try:
+        key = _get_sendgrid_api_key()
+        if not key:
+            return
+        first_name = full_name.split(None, 1)[0] if full_name else "there"
+        html = f"""<!DOCTYPE html><html><body style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+<h2>We received your message</h2>
+<p>Hi {first_name},</p>
+<p>Thank you for contacting AdVolcano. We have received your enquiry and will get back to you within 24 hours.</p>
+<p>For urgent matters, email <a href="mailto:sales@advolcano.io">sales@advolcano.io</a>.</p>
+<p>Best regards,<br>The AdVolcano Team</p>
+</body></html>"""
+        mail = Mail(
+            from_email=_get_verified_sender_email(),
+            to_emails=to_email,
+            subject="We received your AdVolcano enquiry",
+            html_content=html,
+        )
+        sg = SendGridAPIClient(key)
+        sg.send(mail)
+        logger.info(f"Contact confirmation sent to {to_email}")
+    except Exception as e:
+        logger.error(f"Failed to send contact confirmation to {to_email}: {e}")
+
 
 def create_simple_professional_template(data, timestamp):
     """Create simple professional HTML email template matching the exact structure"""
@@ -229,6 +275,7 @@ def create_simple_professional_template(data, timestamp):
     
     return html_content
 
+@method_decorator(csrf_exempt, name="dispatch")
 class ContactFormAPIView(APIView):
     """
     Professional contact form API endpoint with async email sending
@@ -308,19 +355,24 @@ class ContactFormAPIView(APIView):
             }
             
             # Check SendGrid configuration
-            if not SENDGRID_API_KEY:
+            if not _get_sendgrid_api_key():
                 logger.error("SendGrid API key not configured - email cannot be sent")
                 return self.success_response(
                     "Thank you for your message. We'll get back to you soon!"
                 )
             
-            # Send email asynchronously
+            # Send email to admin asynchronously
             try:
                 email_executor.submit(send_contact_email_async, email_data)
                 logger.info(f"Contact email queued for {full_name} <{email}>")
             except Exception as e:
                 logger.error(f"Failed to queue contact email: {str(e)}")
-                # Don't fail the request if email queueing fails
+
+            # Send confirmation to the user so they know we received it
+            try:
+                email_executor.submit(_send_contact_confirmation_sync, email, full_name)
+            except Exception as e:
+                logger.warning(f"Could not queue contact confirmation: {e}")
             
             # Return immediate success response
             return self.success_response(
@@ -339,9 +391,9 @@ class ContactFormAPIView(APIView):
         return Response({
             "status": "healthy",
             "service": "Contact Form API",
-            "sendgrid_configured": bool(SENDGRID_API_KEY),
-            "admin_email": ADMIN_EMAIL,
-            "sender_email": VERIFIED_SENDER_EMAIL,
+            "sendgrid_configured": bool(_get_sendgrid_api_key()),
+            "contact_notification_emails": _get_contact_notification_emails(),
+            "sender_email": _get_verified_sender_email(),
             "version": "2.0"
         })
     
@@ -391,7 +443,7 @@ class ContactFormAPIView(APIView):
 def test_contact_email():
     """Test function to verify contact email setup"""
     try:
-        if not SENDGRID_API_KEY:
+        if not _get_sendgrid_api_key():
             logger.error("SendGrid API key is not configured")
             return False
             
@@ -468,7 +520,7 @@ def validate_contact_data(data):
 def send_auto_reply_email(user_email, user_name):
     """Send auto-reply confirmation to user"""
     try:
-        if not SENDGRID_API_KEY:
+        if not _get_sendgrid_api_key():
             return False
         
         auto_reply_content = f"""
@@ -504,13 +556,13 @@ def send_auto_reply_email(user_email, user_name):
         """
         
         mail = Mail(
-            from_email=VERIFIED_SENDER_EMAIL,
+            from_email=_get_verified_sender_email(),
             to_emails=user_email,
             subject="Thank you for contacting us",
             html_content=auto_reply_content
         )
         
-        sg = SendGridAPIClient(SENDGRID_API_KEY)
+        sg = SendGridAPIClient(_get_sendgrid_api_key())
         response = sg.send(mail)
         
         logger.info(f"Auto-reply sent to {user_email}")

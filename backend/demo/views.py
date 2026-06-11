@@ -6,6 +6,8 @@ from queue import Queue
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -16,34 +18,69 @@ from django.conf import settings
 # Set up logging
 logger = logging.getLogger(__name__)
 
-# Runtime configuration sourced from settings / environment variables
-SENDGRID_API_KEY = getattr(settings, "SENDGRID_API_KEY", "")
-ADMIN_EMAIL = getattr(settings, "ADMIN_EMAIL", "sales@advolcano.io")
-VERIFIED_SENDER_EMAIL = getattr(
-    settings,
-    "VERIFIED_SENDER_EMAIL",
-    getattr(settings, "FROM_EMAIL", "noreply@advolcano.io"),
-)
+def _get_sendgrid_api_key() -> str:
+    return getattr(settings, "SENDGRID_API_KEY", "") or ""
+
+
+def _get_admin_email() -> str:
+    return getattr(settings, "ADMIN_EMAIL", "sales@advolcano.io") or "sales@advolcano.io"
+
+
+def _get_demo_notification_emails() -> list[str]:
+    emails = getattr(settings, "DEMO_NOTIFICATION_EMAILS", None) or []
+    if emails:
+        return list(emails)
+    return [_get_admin_email()]
+
+
+def _get_verified_sender_email() -> str:
+    return (
+        getattr(settings, "VERIFIED_SENDER_EMAIL", "")
+        or getattr(settings, "FROM_EMAIL", "")
+        or "noreply@advolcano.io"
+    )
 
 # Global thread pool for async email sending
 email_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="email_sender")
+
+
+def _send_single_email_sync(to_email: str, subject: str, html_content: str) -> None:
+    """Send one email (e.g. confirmation to user). Used from executor."""
+    try:
+        key = _get_sendgrid_api_key()
+        if not key:
+            logger.error("SendGrid API key not set - cannot send confirmation")
+            return
+        mail = Mail(
+            from_email=_get_verified_sender_email(),
+            to_emails=to_email,
+            subject=subject,
+            html_content=html_content,
+        )
+        sg = SendGridAPIClient(key)
+        sg.send(mail)
+        logger.info(f"Confirmation email sent to {to_email}")
+    except Exception as e:
+        logger.error(f"Failed to send confirmation to {to_email}: {e}")
+
 
 def send_email_async(email_data):
     """Send email in background thread with enhanced error handling"""
     try:
         # Validate API key exists
-        if not SENDGRID_API_KEY:
+        sendgrid_api_key = _get_sendgrid_api_key()
+        if not sendgrid_api_key:
             logger.error("SendGrid API key is not set")
             return
         
         mail = Mail(
-            from_email=VERIFIED_SENDER_EMAIL,  # Use verified sender
-            to_emails=ADMIN_EMAIL,
+            from_email=_get_verified_sender_email(),  # Use verified sender
+            to_emails=_get_demo_notification_emails(),
             subject='[AdVolcano] New Demo Request',
             html_content=email_data['content']
         )
         
-        sg = SendGridAPIClient(SENDGRID_API_KEY)
+        sg = SendGridAPIClient(sendgrid_api_key)
         response = sg.send(mail)
         
         logger.info(f"Email sent successfully. Status: {response.status_code}")
@@ -59,22 +96,24 @@ def send_email_async(email_data):
             logger.error(f"Response body: {e.response.body}")
         
         # Log API key status (first 10 chars only for security)
-        if SENDGRID_API_KEY:
-            logger.info(f"API Key present (starts with): {SENDGRID_API_KEY[:10]}...")
+        key = _get_sendgrid_api_key()
+        if key:
+            logger.info(f"API Key present (starts with): {key[:10]}...")
         else:
             logger.error("API Key is missing!")
 
 def test_sendgrid_connection():
     """Test function to verify SendGrid setup"""
     try:
-        if not SENDGRID_API_KEY:
+        sendgrid_api_key = _get_sendgrid_api_key()
+        if not sendgrid_api_key:
             logger.error("SendGrid API key is not configured")
             return False
             
-        sg = SendGridAPIClient(SENDGRID_API_KEY)
+        sg = SendGridAPIClient(sendgrid_api_key)
         mail = Mail(
-            from_email=VERIFIED_SENDER_EMAIL,
-            to_emails=ADMIN_EMAIL,
+            from_email=_get_verified_sender_email(),
+            to_emails=_get_demo_notification_emails(),
             subject='SendGrid Connection Test',
             html_content='<p>This is a test email to verify SendGrid configuration.</p>'
         )
@@ -85,6 +124,7 @@ def test_sendgrid_connection():
         logger.error(f"SendGrid test failed: {e}")
         return False
 
+@method_decorator(csrf_exempt, name="dispatch")
 class RequestDemoAPIView(APIView):
     """
     Optimized endpoint for demo requests with async email sending.
@@ -184,21 +224,39 @@ class RequestDemoAPIView(APIView):
 </html>"""
 
         # Check if SendGrid is properly configured
-        if not SENDGRID_API_KEY:
+        api_key = _get_sendgrid_api_key()
+        if not api_key:
             logger.error("SendGrid API key not configured - email will not be sent")
             return Response(
                 {"message": "Demo request submitted. Our team will contact you soon."},
                 status=status.HTTP_200_OK,
             )
 
-        # Send email asynchronously (non-blocking)
+        # Send email to admin asynchronously (non-blocking)
         try:
             email_data = {'content': email_content}
             email_executor.submit(send_email_async, email_data)
-            logger.info(f"Email queued for sending to {ADMIN_EMAIL}")
+            logger.info(f"Email queued for sending to {', '.join(_get_demo_notification_emails())}")
         except Exception as e:
             logger.error(f"Failed to queue email: {e}")
-            # Don't fail the request if email queueing fails
+
+        # Send confirmation email to the user who submitted
+        try:
+            user_confirmation_html = f"""<!DOCTYPE html><html><body style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+<h2>We received your demo request</h2>
+<p>Hi {full_name},</p>
+<p>Thank you for your interest in AdVolcano. We have received your request for <strong>{interest}</strong> and our team will get back to you within 24–48 hours.</p>
+<p>If you have any urgent questions, reply to this email or contact <a href="mailto:sales@advolcano.io">sales@advolcano.io</a>.</p>
+<p>Best regards,<br>The AdVolcano Team</p>
+</body></html>"""
+            email_executor.submit(
+                _send_single_email_sync,
+                to_email=email,
+                subject="We received your AdVolcano demo request",
+                html_content=user_confirmation_html,
+            )
+        except Exception as e:
+            logger.warning(f"Could not queue confirmation email to user: {e}")
 
         # Return response immediately without waiting for email
         return Response(
@@ -210,9 +268,9 @@ class RequestDemoAPIView(APIView):
         """Health check endpoint"""
         return Response({
             "status": "healthy",
-            "sendgrid_configured": bool(SENDGRID_API_KEY),
-            "admin_email": ADMIN_EMAIL,
-            "sender_email": VERIFIED_SENDER_EMAIL
+            "sendgrid_configured": bool(_get_sendgrid_api_key()),
+            "demo_notification_emails": _get_demo_notification_emails(),
+            "sender_email": _get_verified_sender_email(),
         })
 
 
